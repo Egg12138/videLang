@@ -6,6 +6,7 @@ mod c_code_gen;
 #[cfg(feature = "llvm")]
 mod code_gen;
 mod optimizer;
+mod module_resolver;
 
 use clap::Parser as ClapParser;
 use colored::*;
@@ -86,6 +87,8 @@ fn main() {
 
     if args.ast {
         println!("{}", "AST:".green().bold());
+        println!("Statements: {}", ast.statements.len());
+        println!("Functions: {}", ast.functions.len());
         for func in &ast.functions {
             println!("Function: {}", func.name);
             println!("  Parameters: {:?}", func.params);
@@ -95,7 +98,11 @@ fn main() {
     }
 
     // Type checking
-    let mut type_checker = type_checker::TypeChecker::new();
+    let mut module_resolver = module_resolver::ModuleResolver::new();
+    module_resolver.add_search_path(".");
+    module_resolver.add_search_path(std::path::Path::new(&file).parent().unwrap_or_else(|| std::path::Path::new(".")));
+    
+    let mut type_checker = type_checker::TypeChecker::with_module_resolver(module_resolver, file.clone());
     if let Err(e) = type_checker.check_program(&ast) {
         eprintln!("{} Type error: {}", "Error:".red(), e);
         std::process::exit(1);

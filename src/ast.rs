@@ -7,6 +7,10 @@ pub enum Expr {
     String(String),
     Unit,
     Ident(String),
+    QualifiedIdent {
+        module: String,
+        name: String,
+    },
     
     BinaryOp {
         left: Box<Expr>,
@@ -52,6 +56,15 @@ pub enum Expr {
         expr: Box<Expr>,
         type_: Type,
     },
+    
+    ArrayLiteral {
+        elements: Vec<Expr>,
+    },
+    
+    Index {
+        array: Box<Expr>,
+        index: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +85,19 @@ pub enum Stmt {
     },
     Expr(Expr),
     Return(Option<Expr>),
+    Module {
+        name: String,
+        items: Vec<ModuleItem>,
+    },
+    Import {
+        module_name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Visibility {
+    Private,
+    Public,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +107,13 @@ pub enum Type {
     String,
     Unit,
     Function(Vec<Type>, Box<Type>),
+    Array(Box<Type>),
+}
+
+impl Type {
+    pub fn array(elem_type: Type) -> Self {
+        Type::Array(Box::new(elem_type))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,16 +140,24 @@ pub enum UnaryOp {
     Not,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModuleItem {
+    Function(Function),
+    Statement(Stmt),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub return_type: Type,
     pub body: Vec<Stmt>,
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone)]
 pub struct Program {
+    pub statements: Vec<Stmt>,
     pub functions: Vec<Function>,
 }
 
@@ -137,6 +178,7 @@ impl fmt::Display for Type {
                 }
                 write!(f, ") -> {}", ret)
             }
+            Type::Array(elem_type) => write!(f, "[{}]", elem_type),
         }
     }
 }
@@ -212,6 +254,24 @@ impl Expr {
             type_,
         }
     }
+    
+    pub fn qualified_ident(module: &str, name: &str) -> Self {
+        Expr::QualifiedIdent {
+            module: module.to_string(),
+            name: name.to_string(),
+        }
+    }
+    
+    pub fn array_literal(elements: Vec<Expr>) -> Self {
+        Expr::ArrayLiteral { elements }
+    }
+    
+    pub fn index(array: Expr, index: Expr) -> Self {
+        Expr::Index {
+            array: Box::new(array),
+            index: Box::new(index),
+        }
+    }
 }
 
 impl Stmt {
@@ -237,6 +297,19 @@ impl Stmt {
             value,
         }
     }
+    
+    pub fn module(name: &str, items: Vec<ModuleItem>) -> Self {
+        Stmt::Module {
+            name: name.to_string(),
+            items,
+        }
+    }
+    
+    pub fn import(module_name: &str) -> Self {
+        Stmt::Import {
+            module_name: module_name.to_string(),
+        }
+    }
 }
 
 impl Function {
@@ -246,12 +319,23 @@ impl Function {
             params,
             return_type,
             body,
+            visibility: Visibility::Private,
+        }
+    }
+    
+    pub fn with_visibility(name: &str, params: Vec<(String, Type)>, return_type: Type, body: Vec<Stmt>, visibility: Visibility) -> Self {
+        Function {
+            name: name.to_string(),
+            params,
+            return_type,
+            body,
+            visibility,
         }
     }
 }
 
 impl Program {
-    pub fn new(functions: Vec<Function>) -> Self {
-        Program { functions }
+    pub fn new(statements: Vec<Stmt>, functions: Vec<Function>) -> Self {
+        Program { statements, functions }
     }
 }

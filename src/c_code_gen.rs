@@ -40,14 +40,45 @@ impl CCodeGen {
         self.writeln("#include <string.h>")?;
         self.writeln("")?;
         
+        // Collect all functions including those in modules
+        let mut all_functions = program.functions.clone();
+        for stmt in &program.statements {
+            if let Stmt::Module { name, items } = stmt {
+                for item in items {
+                    if let ModuleItem::Function(func) = item {
+                        // Create a mangled function for the module
+                        let mut mangled_func = func.clone();
+                        mangled_func.name = format!("{}_{}", name, func.name);
+                        all_functions.push(mangled_func);
+                    }
+                }
+            }
+        }
+        
         // Forward declarations
-        for function in &program.functions {
+        for function in &all_functions {
             self.write_function_decl(function)?;
+        }
+        
+        // Top-level statements (modules, imports)
+        for stmt in &program.statements {
+            self.compile_statement(stmt)?;
         }
         
         // Function implementations
         for function in &program.functions {
             self.compile_function(function)?;
+        }
+        
+        // Module function implementations
+        for stmt in &program.statements {
+            if let Stmt::Module { name, items } = stmt {
+                for item in items {
+                    if let ModuleItem::Function(func) = item {
+                        self.compile_function_with_prefix(func, Some(name))?;
+                    }
+                }
+            }
         }
         
         Ok(std::mem::take(&mut self.output))
@@ -68,7 +99,15 @@ impl CCodeGen {
     }
     
     fn compile_function(&mut self, function: &Function) -> Result<(), CodeGenError> {
-        write!(self.output, "{} {}(", self.type_to_c(&function.return_type), function.name)?;
+        self.compile_function_with_prefix(function, None)
+    }
+    
+    fn compile_function_with_prefix(&mut self, function: &Function, module_prefix: Option<&str>) -> Result<(), CodeGenError> {
+        let mangled_name = match module_prefix {
+            Some(prefix) => format!("{}_{}", prefix, function.name),
+            None => function.name.clone(),
+        };
+        write!(self.output, "{} {}(", self.type_to_c(&function.return_type), mangled_name)?;
         
         for (i, (name, type_)) in function.params.iter().enumerate() {
             if i > 0 {
@@ -94,7 +133,7 @@ impl CCodeGen {
             
             if !has_return {
                 // For main function, return 0. For other unit functions, just return.
-                if function.name == "main" {
+                if function.name == "main" && module_prefix.is_none() {
                     self.writeln("return 0;")?;
                 } else {
                     self.writeln("return;")?;
@@ -120,6 +159,7 @@ impl CCodeGen {
                             Expr::Int(_) => "long".to_string(),
                             Expr::Bool(_) => "bool".to_string(),
                             Expr::String(_) => "char*".to_string(),
+                            Expr::ArrayLiteral { .. } => "long*".to_string(), // Array pointer
                             _ => "long".to_string(), // Default to long
                         }
                     });
@@ -137,6 +177,7 @@ impl CCodeGen {
                             Expr::Int(_) => "long".to_string(),
                             Expr::Bool(_) => "bool".to_string(),
                             Expr::String(_) => "char*".to_string(),
+                            Expr::ArrayLiteral { .. } => "long*".to_string(), // Array pointer
                             _ => "long".to_string(), // Default to long
                         }
                     });
@@ -165,6 +206,27 @@ impl CCodeGen {
                 }
                 self.writeln(";")?;
             }
+            
+            Stmt::Module { name, items } => {
+                // For C code generation, modules are flattened
+                // Just compile the module items
+                for item in items {
+                    match item {
+                        ModuleItem::Function(_func) => {
+                            // Functions are already compiled with forward declarations
+                        }
+                        ModuleItem::Statement(stmt) => {
+                            self.compile_statement(stmt)?;
+                        }
+                    }
+                }
+            }
+            
+            Stmt::Import { module_name } => {
+                // For C code generation, we need to include the imported module's functions
+                // The module resolver should have already loaded the module
+                // TODO: Actually get the module from the resolver and compile its functions
+            }
         }
         
         Ok(())
@@ -183,6 +245,10 @@ impl CCodeGen {
             }
             Expr::Unit => write!(self.output, "0")?,
             Expr::Ident(name) => write!(self.output, "{}", name)?,
+            Expr::QualifiedIdent { module, name } => {
+                // For C code generation, qualified names are mangled
+                write!(self.output, "{}_{}", module, name)?;
+            },
             
             Expr::BinaryOp { left, op, right } => {
                 self.write_binary_op(left, op, right)?;
@@ -338,6 +404,18 @@ impl CCodeGen {
                             write!(self.output, ")")?;
                         }
                     }
+                    Expr::QualifiedIdent { module, name } => {
+                        // For C code generation, qualified identifiers become mangled names
+                        let mangled_name = format!("{}_{}", module, name);
+                        write!(self.output, "{}(", mangled_name)?;
+                        for (i, arg) in args.iter().enumerate() {
+                            if i > 0 {
+                                write!(self.output, ", ")?;
+                            }
+                            self.compile_expression(arg)?;
+                        }
+                        write!(self.output, ")")?;
+                    }
                     _ => return Err(CodeGenError::Unsupported("function calls through expressions".to_string())),
                 }
             }
@@ -428,6 +506,34 @@ impl CCodeGen {
                 }
             }
             
+            Expr::ArrayLiteral { elements } => {
+                // For now, generate array literals as compound literals in C
+                // Default to long array for simplicity
+                if elements.is_empty() {
+                    write!(self.output, "NULL")?;
+                } else {
+                    write!(self.output, "((long[]){{")?;
+                    
+                    for (i, elem) in elements.iter().enumerate() {
+                        if i > 0 {
+                            write!(self.output, ", ")?;
+                        }
+                        self.compile_expression(elem)?;
+                    }
+                    
+                    write!(self.output, "}})")?;
+                }
+            }
+            
+            Expr::Index { array, index } => {
+                // Generate array indexing
+                write!(self.output, "(")?;
+                self.compile_expression(array)?;
+                write!(self.output, ")[(")?;
+                self.compile_expression(index)?;
+                write!(self.output, ")]")?;
+            }
+            
             Expr::Cast { expr, type_ } => {
                 match type_ {
                     Type::String => {
@@ -474,6 +580,7 @@ impl CCodeGen {
             Type::String => "char*".to_string(),
             Type::Unit => "void".to_string(),
             Type::Function(_, _) => "void*".to_string(), // Function pointers
+            Type::Array(elem_type) => format!("{}*", self.type_to_c(elem_type)),
         }
     }
     

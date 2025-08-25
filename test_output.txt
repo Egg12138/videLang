@@ -1,0 +1,2 @@
+Success: Generated C code to test_array.c
+Success: Compilation successful!

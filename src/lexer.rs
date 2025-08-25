@@ -23,6 +23,9 @@ pub enum Token {
     In,
     As,
     Return,
+    Module,
+    Pub,
+    Import,
     True,
     False,
     
@@ -54,6 +57,7 @@ pub enum Token {
     Comma,
     Semicolon,
     Colon,
+    DoubleColon,
     Arrow,
     
     // Special
@@ -78,6 +82,9 @@ impl fmt::Display for Token {
             Token::In => write!(f, "IN"),
             Token::As => write!(f, "AS"),
             Token::Return => write!(f, "RETURN"),
+            Token::Module => write!(f, "MODULE"),
+            Token::Pub => write!(f, "PUB"),
+            Token::Import => write!(f, "IMPORT"),
             Token::True => write!(f, "TRUE"),
             Token::False => write!(f, "FALSE"),
             Token::Plus => write!(f, "PLUS"),
@@ -105,6 +112,7 @@ impl fmt::Display for Token {
             Token::Comma => write!(f, "COMMA"),
             Token::Semicolon => write!(f, "SEMICOLON"),
             Token::Colon => write!(f, "COLON"),
+            Token::DoubleColon => write!(f, "DOUBLECOLON"),
             Token::Arrow => write!(f, "ARROW"),
             Token::EOF => write!(f, "EOF"),
         }
@@ -197,7 +205,15 @@ impl<'a> Lexer<'a> {
                     ']' => Token::RBracket,
                     ',' => Token::Comma,
                     ';' => Token::Semicolon,
-                    ':' => Token::Colon,
+                    ':' => {
+                        if self.peek_char() == Some(':') {
+                            self.chars.next();
+                            self.column += 1;
+                            Token::DoubleColon
+                        } else {
+                            Token::Colon
+                        }
+                    },
                     '.' => {
                         if self.peek_char() == Some('.') {
                             self.chars.next();
@@ -347,6 +363,9 @@ impl<'a> Lexer<'a> {
                             "in" => Token::In,
                             "as" => Token::As,
                             "return" => Token::Return,
+                            "module" => Token::Module,
+                            "pub" => Token::Pub,
+                            "import" => Token::Import,
                             "true" => Token::True,
                             "false" => Token::False,
                             _ => Token::Ident(ident),

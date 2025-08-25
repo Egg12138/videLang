@@ -1,6 +1,8 @@
 use std::collections::HashMap;
+use std::path::Path;
 use thiserror::Error;
 use crate::ast::*;
+use crate::module_resolver::ModuleResolver;
 
 #[derive(Debug, Error)]
 pub enum TypeError {
@@ -47,6 +49,8 @@ pub struct TypeChecker {
     scopes: Vec<Scope>,
     current_function: Option<(String, Type)>,
     in_loop: bool,
+    module_resolver: Option<ModuleResolver>,
+    current_file: String,
 }
 
 impl TypeChecker {
@@ -55,6 +59,18 @@ impl TypeChecker {
             scopes: vec![Scope::new(None)], // Global scope
             current_function: None,
             in_loop: false,
+            module_resolver: None,
+            current_file: String::new(),
+        }
+    }
+    
+    pub fn with_module_resolver(module_resolver: ModuleResolver, current_file: String) -> Self {
+        TypeChecker {
+            scopes: vec![Scope::new(None)], // Global scope
+            current_function: None,
+            in_loop: false,
+            module_resolver: Some(module_resolver),
+            current_file,
         }
     }
     
@@ -65,6 +81,11 @@ impl TypeChecker {
         // First pass: collect all function declarations
         for function in &program.functions {
             self.declare_function(function)?;
+        }
+        
+        // Check top-level statements
+        for stmt in &program.statements {
+            self.check_statement(stmt)?;
         }
         
         // Second pass: check all function bodies
@@ -271,6 +292,67 @@ impl TypeChecker {
                     });
                 }
             }
+            
+            Stmt::Module { name, items } => {
+                // Add module functions to symbol table with qualified names
+                for item in items {
+                    match item {
+                        ModuleItem::Function(func) => {
+                            // Check the function first
+                            self.check_function(func)?;
+                            
+                            // Add qualified name to symbol table
+                            let qualified_name = format!("{}::{}", name, func.name);
+                            // Create a function type for the symbol
+                            let param_types: Vec<Type> = func.params.iter().map(|(_, t)| t.clone()).collect();
+                            let func_type = Type::Function(param_types, Box::new(func.return_type.clone()));
+                            let symbol = Symbol {
+                                name: qualified_name.clone(),
+                                type_: func_type,
+                                mutable: false,
+                            };
+                            
+                            // Add to current scope
+                            if let Some(scope) = self.scopes.last_mut() {
+                                scope.symbols.insert(qualified_name, symbol);
+                            }
+                        }
+                        ModuleItem::Statement(_) => {
+                            // Statements in modules are not supported
+                        }
+                    }
+                }
+            }
+            
+            Stmt::Import { module_name } => {
+                if let Some(ref mut resolver) = self.module_resolver {
+                    // Resolve the import
+                    match resolver.resolve_import(module_name, Path::new(&self.current_file)) {
+                        Ok(module) => {
+                            // Add exported functions to the current scope
+                            for item in &module.items {
+                                if let ModuleItem::Function(func) = item {
+                                    if matches!(func.visibility, Visibility::Public) {
+                                        let qualified_name = format!("{}::{}", module_name, func.name);
+                                        // Create a function type for the symbol
+                                        let param_types: Vec<Type> = func.params.iter().map(|(_, t)| t.clone()).collect();
+                                        let func_type = Type::Function(param_types, Box::new(func.return_type.clone()));
+                                        let symbol = Symbol {
+                                            name: qualified_name.clone(),
+                                            type_: func_type,
+                                            mutable: false,
+                                        };
+                                        self.scopes.last_mut().unwrap().symbols.insert(qualified_name, symbol);
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            return Err(TypeError::UndefinedFunction(format!("Failed to import module '{}': {}", module_name, e)));
+                        }
+                    }
+                }
+            }
         }
         
         Ok(())
@@ -288,6 +370,41 @@ impl TypeChecker {
                 } else {
                     Err(TypeError::UndefinedVariable(name.clone()))
                 }
+            }
+            
+            Expr::QualifiedIdent { module, name } => {
+                // Look up in imported modules
+                let qualified_name = format!("{}::{}", module, name);
+                
+                // Check all scopes for the qualified name
+                for scope in self.scopes.iter().rev() {
+                    if let Some(symbol) = scope.symbols.get(&qualified_name) {
+                        return Ok(symbol.type_.clone());
+                    }
+                }
+                
+                // If not found, try to resolve through module resolver
+                if let Some(ref mut resolver) = self.module_resolver {
+                    if let Ok(module_data) = resolver.resolve_import(module, Path::new(&self.current_file)) {
+                        if let Some(func) = module_data.items.iter().find_map(|item| {
+                            if let ModuleItem::Function(f) = item {
+                                if f.name == *name && matches!(f.visibility, Visibility::Public) {
+                                    Some(f)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        }) {
+                            // Return a function type
+                            let param_types: Vec<Type> = func.params.iter().map(|(_, t)| t.clone()).collect();
+                            return Ok(Type::Function(param_types, Box::new(func.return_type.clone())));
+                        }
+                    }
+                }
+                
+                Err(TypeError::UndefinedVariable(qualified_name))
             }
             
             Expr::BinaryOp { left, op, right } => {
@@ -573,6 +690,53 @@ impl TypeChecker {
                 
                 // Return expressions don't actually produce a value
                 Ok(Type::Unit)
+            }
+            
+            Expr::ArrayLiteral { elements } => {
+                if elements.is_empty() {
+                    // Empty array - we can't infer type, this should be an error
+                    // or require explicit type annotation
+                    return Err(TypeError::TypeMismatch { 
+                        expected: "non-empty array".to_string(), 
+                        found: "empty array".to_string() 
+                    });
+                }
+                
+                // Check all elements have the same type
+                let first_type = self.check_expression(&elements[0])?;
+                for elem in &elements[1..] {
+                    let elem_type = self.check_expression(elem)?;
+                    if elem_type != first_type {
+                        return Err(TypeError::TypeMismatch { 
+                            expected: first_type.to_string(), 
+                            found: elem_type.to_string() 
+                        });
+                    }
+                }
+                
+                Ok(Type::array(first_type))
+            }
+            
+            Expr::Index { array, index } => {
+                let array_type = self.check_expression(array)?;
+                let index_type = self.check_expression(index)?;
+                
+                // Check index is int
+                if index_type != Type::Int {
+                    return Err(TypeError::TypeMismatch { 
+                        expected: "int".to_string(), 
+                        found: index_type.to_string() 
+                    });
+                }
+                
+                // Check array is actually an array type
+                match array_type {
+                    Type::Array(elem_type) => Ok(*elem_type),
+                    _ => Err(TypeError::TypeMismatch { 
+                        expected: "array type".to_string(), 
+                        found: array_type.to_string() 
+                    }),
+                }
             }
             
             Expr::Cast { expr, type_ } => {

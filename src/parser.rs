@@ -37,6 +37,7 @@ impl Parser {
     }
 
     pub fn parse(&mut self) -> Result<Program, ParseError> {
+        let mut statements = Vec::new();
         let mut functions = Vec::new();
 
         while !self.is_at_end() {
@@ -44,14 +45,77 @@ impl Parser {
                 break;
             }
             
-            let function = self.parse_function()?;
-            functions.push(function);
+            if self.check(&Token::Fn) {
+                let function = self.parse_function()?;
+                functions.push(function);
+            } else {
+                let stmt = self.parse_top_level_statement()?;
+                statements.push(stmt);
+            }
         }
 
-        Ok(Program::new(functions))
+        Ok(Program::new(statements, functions))
+    }
+
+    fn parse_top_level_statement(&mut self) -> Result<Stmt, ParseError> {
+        if self.match_token(&Token::Import) {
+            let module_name = match self.consume_identifier()? {
+                Token::Ident(name) => name,
+                _ => return Err(self.error("Expected module name after import")),
+            };
+            self.consume(Token::Semicolon, "Expected ';' after import")?;
+            return Ok(Stmt::import(&module_name));
+        }
+        
+        if self.match_token(&Token::Module) {
+            let module_name = match self.consume_identifier()? {
+                Token::Ident(name) => name,
+                _ => return Err(self.error("Expected module name after module keyword")),
+            };
+            self.consume(Token::LBrace, "Expected '{' after module name")?;
+            
+            let mut items = Vec::new();
+            while !self.check(&Token::RBrace) && !self.is_at_end() {
+                items.push(self.parse_module_item()?);
+            }
+            
+            self.consume(Token::RBrace, "Expected '}' after module body")?;
+            return Ok(Stmt::module(&module_name, items));
+        }
+        
+        // Default to function
+        let function = self.parse_function()?;
+        Ok(Stmt::Expr(Expr::Block {
+            stmts: vec![
+                Stmt::Let {
+                    name: function.name.clone(),
+                    type_: Some(function.return_type.clone()),
+                    value: Expr::Unit,
+                },
+                Stmt::Assign {
+                    name: function.name.clone(),
+                    value: Expr::call(Expr::Ident(function.name.clone()), vec![]),
+                },
+            ],
+        }))
+    }
+
+    fn parse_module_item(&mut self) -> Result<ModuleItem, ParseError> {
+        // Modules can only contain function declarations
+        if self.check(&Token::Fn) || self.check(&Token::Pub) {
+            Ok(ModuleItem::Function(self.parse_function()?))
+        } else {
+            Err(self.error("Modules can only contain function declarations"))
+        }
     }
 
     fn parse_function(&mut self) -> Result<Function, ParseError> {
+        let visibility = if self.match_token(&Token::Pub) {
+            Visibility::Public
+        } else {
+            Visibility::Private
+        };
+        
         self.consume(Token::Fn, "Expected 'fn' keyword")?;
         
         let name = match self.consume_identifier()? {
@@ -97,10 +161,50 @@ impl Parser {
 
         self.consume(Token::RBrace, "Expected '}' after function body")?;
 
-        Ok(Function::new(&name, params, return_type, body))
+        Ok(Function::with_visibility(&name, params, return_type, body, visibility))
     }
 
     fn parse_statement(&mut self) -> Result<Stmt, ParseError> {
+        // Handle function declarations (with optional pub)
+        if self.check(&Token::Fn) {
+            let function = self.parse_function()?;
+            return Ok(Stmt::Expr(Expr::Block {
+                stmts: vec![
+                    Stmt::Let {
+                        name: function.name.clone(),
+                        type_: Some(function.return_type.clone()),
+                        value: Expr::Unit,
+                    },
+                    Stmt::Assign {
+                        name: function.name.clone(),
+                        value: Expr::call(Expr::Ident(function.name.clone()), vec![]),
+                    },
+                ],
+            }));
+        }
+        
+        // Handle pub fn
+        if self.match_token(&Token::Pub) {
+            if self.peek() == Some(&Token::Fn) {
+                let function = self.parse_function()?;
+                return Ok(Stmt::Expr(Expr::Block {
+                    stmts: vec![
+                        Stmt::Let {
+                            name: function.name.clone(),
+                            type_: Some(function.return_type.clone()),
+                            value: Expr::Unit,
+                        },
+                        Stmt::Assign {
+                            name: function.name.clone(),
+                            value: Expr::call(Expr::Ident(function.name.clone()), vec![]),
+                        },
+                    ],
+                }));
+            } else {
+                return Err(self.error("Expected 'fn' after 'pub'"));
+            }
+        }
+        
         if self.match_token(&Token::Let) {
             let is_mut = self.match_token(&Token::Mut);
             
@@ -288,7 +392,7 @@ impl Parser {
             return Ok(Expr::unary_op(unary_op, expr));
         }
 
-        self.parse_primary()
+        self.parse_postfix()
     }
 
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
@@ -393,19 +497,17 @@ impl Parser {
         }
 
         if let Some(Token::Ident(name)) = self.match_identifier() {
-            if self.match_token(&Token::LParen) {
-                let mut args = Vec::new();
-                if !self.check(&Token::RParen) {
-                    loop {
-                        args.push(self.parse_expression()?);
-                        if !self.match_token(&Token::Comma) {
-                            break;
-                        }
-                    }
-                }
-                self.consume(Token::RParen, "Expected ')' after arguments")?;
-                return Ok(Expr::call(Expr::Ident(name), args));
+            // Check for qualified identifier (module::name)
+            if self.match_token(&Token::DoubleColon) {
+                let qual_name = match self.consume_identifier()? {
+                    Token::Ident(qual_name) => qual_name,
+                    _ => return Err(self.error("Expected identifier after ::")),
+                };
+                
+                return Ok(Expr::qualified_ident(&name, &qual_name));
             }
+            
+            // Regular identifier
             return Ok(Expr::Ident(name));
         }
 
@@ -429,10 +531,70 @@ impl Parser {
             return Ok(Expr::Block { stmts });
         }
 
+        if self.match_token(&Token::LBracket) {
+            let mut elements = Vec::new();
+            
+            // Check for empty array []
+            if self.match_token(&Token::RBracket) {
+                return Ok(Expr::array_literal(elements));
+            }
+            
+            // Parse elements
+            loop {
+                elements.push(self.parse_expression()?);
+                
+                if !self.match_token(&Token::Comma) {
+                    break;
+                }
+            }
+            
+            self.consume(Token::RBracket, "Expected ']' after array elements")?;
+            return Ok(Expr::array_literal(elements));
+        }
+
         Err(self.error("Expected expression"))
     }
 
+    fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.parse_primary()?;
+        
+        loop {
+            // Array indexing: array[index]
+            if self.match_token(&Token::LBracket) {
+                let index = self.parse_expression()?;
+                self.consume(Token::RBracket, "Expected ']' after index")?;
+                expr = Expr::index(expr, index);
+            }
+            // Function call: func(args)
+            else if self.match_token(&Token::LParen) {
+                let mut args = Vec::new();
+                if !self.check(&Token::RParen) {
+                    loop {
+                        args.push(self.parse_expression()?);
+                        if !self.match_token(&Token::Comma) {
+                            break;
+                        }
+                    }
+                }
+                self.consume(Token::RParen, "Expected ')' after arguments")?;
+                expr = Expr::call(expr, args);
+            }
+            else {
+                break;
+            }
+        }
+        
+        Ok(expr)
+    }
+
     fn parse_type(&mut self) -> Result<Type, ParseError> {
+        // Check for array type [T]
+        if self.match_token(&Token::LBracket) {
+            let elem_type = self.parse_type()?;
+            self.consume(Token::RBracket, "Expected ']' after array element type")?;
+            return Ok(Type::array(elem_type));
+        }
+        
         let type_name = self.consume_identifier()?;
         match type_name {
             Token::Ident(name) => match name.as_str() {
