@@ -1,0 +1,1 @@
+fn test() -> int { if true { 1 } else { 2 }; }
