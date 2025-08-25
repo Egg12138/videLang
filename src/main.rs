@@ -3,6 +3,9 @@ mod ast;
 mod parser;
 mod type_checker;
 mod c_code_gen;
+#[cfg(feature = "llvm")]
+mod code_gen;
+mod optimizer;
 
 use clap::Parser as ClapParser;
 use colored::*;
@@ -26,6 +29,12 @@ struct Args {
     
     #[arg(long, help = "Start REPL")]
     repl: bool,
+    
+    #[arg(short = 'O', long, help = "Optimization level (0-3, default: 0)")]
+    optimize: Option<u8>,
+    
+    #[arg(long, help = "Generate LLVM IR")]
+    llvm_ir: bool,
 }
 
 fn main() {
@@ -92,9 +101,35 @@ fn main() {
         std::process::exit(1);
     }
 
+    // Apply optimizations if requested
+    let opt_level = args.optimize.unwrap_or(0);
+    let mut optimized_ast = ast.clone();
+    
+    if opt_level > 0 {
+        println!("{} Applying optimizations (level {})...", "Info:".blue().bold(), opt_level);
+        
+        // Apply constant folding
+        for func in &mut optimized_ast.functions {
+            for stmt in &mut func.body {
+                if let ast::Stmt::Expr(expr) = stmt {
+                    if let Some(folded) = optimizer::Optimizer::constant_folding_expr(expr) {
+                        *expr = folded;
+                    }
+                }
+            }
+        }
+        
+        // Apply dead code elimination
+        for func in &mut optimized_ast.functions {
+            optimizer::Optimizer::eliminate_dead_code(&mut func.body);
+        }
+        
+        println!("{} Optimizations applied.", "Success:".green());
+    }
+
     // Code generation
     let mut code_gen = c_code_gen::CCodeGen::new();
-    match code_gen.compile_program(&ast) {
+    match code_gen.compile_program(&optimized_ast) {
         Ok(c_code) => {
             if args.c_code {
                 println!("{}", "Generated C Code:".green().bold());
@@ -112,6 +147,50 @@ fn main() {
             eprintln!("{} Code generation error: {}", "Error:".red(), e);
             std::process::exit(1);
         }
+    }
+
+    // Generate LLVM IR if requested (only available with LLVM feature)
+    #[cfg(feature = "llvm")]
+    if args.llvm_ir {
+        println!("{} Generating LLVM IR...", "Info:".blue().bold());
+        let context = inkwell::context::Context::create();
+        let mut llvm_codegen = code_gen::CodeGen::new(&context);
+        match llvm_codegen.compile_program(&optimized_ast) {
+            Ok(_) => {
+                let ir_file = file.replace(".sl", ".ll");
+                match std::fs::write(&ir_file, llvm_codegen.module.print_to_string().to_string()) {
+                    Ok(_) => println!("{} Generated LLVM IR to {}", "Success:".green(), ir_file),
+                    Err(e) => eprintln!("{} Failed to write LLVM IR file: {}", "Error:".red(), e),
+                }
+                
+                // Apply LLVM optimizations if requested
+                if opt_level > 0 {
+                    println!("{} Applying LLVM optimizations...", "Info:".blue().bold());
+                    let opt_level = match opt_level {
+                        1 => inkwell::OptimizationLevel::Less,
+                        2 => inkwell::OptimizationLevel::Default,
+                        3 => inkwell::OptimizationLevel::Aggressive,
+                        _ => inkwell::OptimizationLevel::None,
+                    };
+                    optimizer::Optimizer::optimize_module(&llvm_codegen.module, opt_level);
+                    
+                    let opt_ir_file = file.replace(".sl", ".opt.ll");
+                    match std::fs::write(&opt_ir_file, llvm_codegen.module.print_to_string().to_string()) {
+                        Ok(_) => println!("{} Generated optimized LLVM IR to {}", "Success:".green(), opt_ir_file),
+                        Err(e) => eprintln!("{} Failed to write optimized LLVM IR file: {}", "Error:".red(), e),
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{} LLVM code generation error: {}", "Error:".red(), e);
+                std::process::exit(1);
+            }
+        }
+    }
+    
+    #[cfg(not(feature = "llvm"))]
+    if args.llvm_ir {
+        eprintln!("{} LLVM support not enabled. Compile with --features llvm to enable LLVM IR generation.", "Error:".red());
     }
 
     println!("{} Compilation successful!", "Success:".green());
