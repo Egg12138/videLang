@@ -125,7 +125,12 @@ impl Parser {
                 Ok(Stmt::let_stmt(&name, type_, value))
             }
         } else if self.match_token(&Token::Return) {
-            let value = self.parse_expression()?;
+            // Check if there's a value after return
+            let value = if self.check(&Token::Semicolon) {
+                None
+            } else {
+                Some(self.parse_expression()?)
+            };
             self.consume(Token::Semicolon, "Expected ';' after return")?;
             Ok(Stmt::Return(value))
         } else {
@@ -295,17 +300,6 @@ impl Parser {
         }
         if self.match_token(&Token::Unit) {
             return Ok(Expr::Unit);
-        }
-        
-        // Handle () as unit literal
-        if self.match_token(&Token::LParen) {
-            if self.match_token(&Token::RParen) {
-                return Ok(Expr::Unit);
-            }
-            // If not (), then it's a parenthesized expression
-            // For now, we'll backtrack and handle it elsewhere
-            self.backtrack();
-            self.backtrack();
         }
 
         if let Some(Token::Int(n)) = self.match_int() {

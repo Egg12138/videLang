@@ -196,6 +196,96 @@ fn main() {
     println!("{} Compilation successful!", "Success:".green());
 }
 
+fn execute_repl_code(ast: &ast::Program) -> Result<String, String> {
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    
+    // Generate C code
+    let mut code_gen = c_code_gen::CCodeGen::new();
+    let c_code = match code_gen.compile_program(ast) {
+        Ok(code) => code,
+        Err(e) => return Err(format!("Code generation failed: {}", e)),
+    };
+    
+    // Debug: print the generated C code
+    eprintln!("Generated C code:\n{}", c_code);
+    
+    // Create temporary files
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let c_file = format!("/tmp/repl_{}.c", timestamp);
+    let exe_file = format!("/tmp/repl_{}", timestamp);
+    
+    // Write C code to file
+    if let Err(e) = std::fs::write(&c_file, c_code) {
+        return Err(format!("Failed to write C file: {}", e));
+    }
+    
+    // Compile C code
+    let compile_output = Command::new("gcc")
+        .args(&["-o", &exe_file, &c_file])
+        .output();
+    
+    // Debug compilation
+    match &compile_output {
+        Ok(output) => {
+            eprintln!("Compilation stdout: {}", String::from_utf8_lossy(&output.stdout));
+            eprintln!("Compilation stderr: {}", String::from_utf8_lossy(&output.stderr));
+            eprintln!("Compilation exit code: {}", output.status);
+        }
+        Err(e) => eprintln!("Compilation command error: {}", e),
+    }
+    
+    match compile_output {
+        Ok(output) => {
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Compilation failed: {}", stderr));
+            }
+        }
+        Err(e) => {
+            return Err(format!("Failed to run gcc: {}", e));
+        }
+    }
+    
+    // Execute the compiled program
+    eprintln!("Executing: {}", exe_file);
+    let exec_output = Command::new(&exe_file)
+        .output();
+    
+    // Debug execution
+    match &exec_output {
+        Ok(output) => {
+            eprintln!("Execution stdout: {}", String::from_utf8_lossy(&output.stdout));
+            eprintln!("Execution stderr: {}", String::from_utf8_lossy(&output.stderr));
+            eprintln!("Execution exit code: {}", output.status);
+        }
+        Err(e) => eprintln!("Execution command error: {}", e),
+    }
+    
+    // Clean up temporary files
+    let _ = std::fs::remove_file(&c_file);
+    let _ = std::fs::remove_file(&exe_file);
+    
+    match exec_output {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            
+            if !output.status.success() {
+                Err(format!("Execution failed: {}", stderr))
+            } else {
+                Ok(stdout.to_string())
+            }
+        }
+        Err(e) => {
+            Err(format!("Failed to execute program: {}", e))
+        }
+    }
+}
+
 fn start_repl() {
     println!("{} SimpleLang REPL", "Welcome to".green().bold());
     println!("Type 'exit' to quit, 'help' for help.\n");
@@ -204,6 +294,9 @@ fn start_repl() {
     if rl.load_history(".simplelang_history").is_err() {
         println!("No previous history.");
     }
+    
+    // Program buffer for multi-line input
+    let mut program_buffer = String::new();
 
     loop {
         let readline = rl.readline("simplelang> ");
@@ -211,19 +304,83 @@ fn start_repl() {
             Ok(line) => {
                 rl.add_history_entry(line.as_str());
                 
-                if line.trim() == "exit" {
+                let trimmed_line = line.trim();
+                
+                if trimmed_line == "exit" {
                     break;
                 }
                 
-                if line.trim() == "help" {
+                if trimmed_line == "help" {
                     println!("Commands:");
                     println!("  exit - Exit the REPL");
                     println!("  help - Show this help");
+                    println!("  :run - Execute the current program buffer");
+                    println!("  :clear - Clear the program buffer");
                     println!("  Any SimpleLang expression or statement");
                     continue;
                 }
+                
+                // Handle special commands
+                if trimmed_line == ":run" {
+                    if program_buffer.is_empty() {
+                        println!("No program to execute. Add some code first.");
+                        continue;
+                    }
+                    
+                    // Parse and execute the entire program buffer
+                    let mut lexer = lexer::Lexer::new(&program_buffer);
+                    match lexer.tokenize() {
+                        Ok(tokens) => {
+                            let mut parser = parser::Parser::new(tokens);
+                            match parser.parse() {
+                                Ok(ast) => {
+                                    let mut type_checker = type_checker::TypeChecker::new();
+                                    match type_checker.check_program(&ast) {
+                                        Ok(_) => {
+                                            println!("{} Executing program...", "→".blue());
+                                            match execute_repl_code(&ast) {
+                                                Ok(output) => {
+                                                    if !output.is_empty() {
+                                                        println!("{}", output);
+                                                    }
+                                                    println!("{} Program executed successfully!", "✓".green());
+                                                }
+                                                Err(e) => {
+                                                    eprintln!("{} Execution error: {}", "Error:".red(), e);
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            eprintln!("{} Type error: {}", "Error:".red(), e);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    eprintln!("{} Parse error: {}", "Error:".red(), e);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("{} Lexical error: {}", "Error:".red(), e);
+                        }
+                    }
+                    continue;
+                }
+                
+                if trimmed_line == ":clear" {
+                    program_buffer.clear();
+                    println!("{} Program buffer cleared.", "✓".green());
+                    continue;
+                }
 
-                let mut lexer = lexer::Lexer::new(&line);
+                // For single expressions/statements, wrap them in a main function
+                let wrapped_line = if !line.trim().starts_with("fn") && !program_buffer.contains("fn main") {
+                    format!("fn main() -> unit {{\n    {}\n}}", line)
+                } else {
+                    line.clone()
+                };
+                
+                let mut lexer = lexer::Lexer::new(&wrapped_line);
                 match lexer.tokenize() {
                     Ok(tokens) => {
                         let mut parser = parser::Parser::new(tokens);
@@ -233,6 +390,24 @@ fn start_repl() {
                                 match type_checker.check_program(&ast) {
                                     Ok(_) => {
                                         println!("{} Valid syntax and types!", "✓".green());
+                                        
+                                        // Add to program buffer for future execution
+                                        if !program_buffer.is_empty() {
+                                            program_buffer.push('\n');
+                                        }
+                                        program_buffer.push_str(&line);
+                                        
+                                        // Generate and execute C code
+                                        match execute_repl_code(&ast) {
+                                            Ok(output) => {
+                                                if !output.is_empty() {
+                                                    println!("{}", output);
+                                                }
+                                            }
+                                            Err(e) => {
+                                                eprintln!("{} Execution error: {}", "Error:".red(), e);
+                                            }
+                                        }
                                     }
                                     Err(e) => {
                                         eprintln!("{} {}", "Type error:".red(), e);

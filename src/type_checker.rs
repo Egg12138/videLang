@@ -260,7 +260,10 @@ impl TypeChecker {
                     return Err(TypeError::ReturnAtTopLevel);
                 };
                 
-                let value_type = self.check_expression(value)?;
+                let value_type = match value {
+                    Some(expr) => self.check_expression(expr)?,
+                    None => Type::Unit,
+                };
                 if return_type != value_type {
                     return Err(TypeError::ReturnMismatch {
                         expected: return_type.to_string(),

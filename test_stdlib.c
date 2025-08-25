@@ -19,10 +19,10 @@ buffer[strcspn(buffer, "\n")] = '\0';
     long fact = factorial(5);
     printf("5! = ");
     printf("%ld\n", fact);
+return 0;
 }
 
 long factorial(long n) {
     return ((n <= 1)) ? 1 : (n * factorial((n - 1)));
 }
-
 

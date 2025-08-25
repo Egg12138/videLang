@@ -71,7 +71,7 @@ pub enum Stmt {
         value: Expr,
     },
     Expr(Expr),
-    Return(Expr),
+    Return(Option<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

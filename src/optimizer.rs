@@ -153,10 +153,14 @@ impl Optimizer {
         
         // Recursive elimination in nested blocks
         for stmt in stmts.iter_mut() {
-            if let Stmt::Expr(expr) = stmt {
-                if let Expr::Block { stmts } = expr {
-                    Self::eliminate_dead_code(stmts);
+            match stmt {
+                Stmt::Expr(expr) => {
+                    if let Expr::Block { stmts } = expr {
+                        Self::eliminate_dead_code(stmts);
+                    }
                 }
+                // Handle other statement types that might contain blocks
+                _ => {}
             }
         }
     }

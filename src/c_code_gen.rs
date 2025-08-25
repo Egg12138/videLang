@@ -86,8 +86,20 @@ impl CCodeGen {
         }
         
         // Add implicit return for unit functions
-        if function.return_type == Type::Unit && function.body.is_empty() {
-            self.writeln("return;")?;
+        if function.return_type == Type::Unit {
+            // Check if the last statement is a return
+            let has_return = function.body.last().map_or(false, |stmt| {
+                matches!(stmt, Stmt::Return(_))
+            });
+            
+            if !has_return {
+                // For main function, return 0. For other unit functions, just return.
+                if function.name == "main" {
+                    self.writeln("return 0;")?;
+                } else {
+                    self.writeln("return;")?;
+                }
+            }
         }
         
         self.indent -= 1;
@@ -146,8 +158,11 @@ impl CCodeGen {
             }
             
             Stmt::Return(value) => {
-                write!(self.output, "{}return ", self.indent_str())?;
-                self.compile_expression(value)?;
+                write!(self.output, "{}return", self.indent_str())?;
+                if let Some(expr) = value {
+                    write!(self.output, " ")?;
+                    self.compile_expression(expr)?;
+                }
                 self.writeln(";")?;
             }
         }
