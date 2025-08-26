@@ -8,10 +8,10 @@ pub enum Token {
     Bool(bool),
     String(String),
     Unit,
-    
+
     // Identifiers
     Ident(String),
-    
+
     // Keywords
     Fn,
     Let,
@@ -25,7 +25,7 @@ pub enum Token {
     Return,
     True,
     False,
-    
+
     // Operators
     Plus,
     Minus,
@@ -43,7 +43,7 @@ pub enum Token {
     Or,
     Not,
     Range,
-    
+
     // Punctuation
     LParen,
     RParen,
@@ -55,7 +55,7 @@ pub enum Token {
     Semicolon,
     Colon,
     Arrow,
-    
+
     // Special
     EOF,
 }
@@ -151,27 +151,27 @@ impl<'a> Lexer<'a> {
 
     pub fn tokenize(&mut self) -> Result<Vec<TokenWithPos>, LexicalError> {
         let mut tokens = Vec::new();
-        
+
         while let Some(token) = self.next_token()? {
             tokens.push(token);
         }
-        
+
         tokens.push(TokenWithPos {
             token: Token::EOF,
             line: self.line,
             column: self.column,
         });
-        
+
         Ok(tokens)
     }
 
     fn next_token(&mut self) -> Result<Option<TokenWithPos>, LexicalError> {
         self.skip_whitespace();
         self.skip_comments();
-        
+
         let start_line = self.line;
         let start_column = self.column;
-        
+
         match self.chars.next() {
             Some(c) => {
                 let token = match c {
@@ -185,7 +185,7 @@ impl<'a> Lexer<'a> {
                         } else {
                             Token::Minus
                         }
-                    },
+                    }
                     '*' => Token::Multiply,
                     '/' => Token::Divide,
                     '%' => Token::Modulo,
@@ -210,8 +210,8 @@ impl<'a> Lexer<'a> {
                                 column: start_column,
                             });
                         }
-                    },
-                    
+                    }
+
                     // Two character tokens
                     '=' => {
                         if self.peek_char() == Some('=') {
@@ -221,7 +221,7 @@ impl<'a> Lexer<'a> {
                         } else {
                             Token::Assign
                         }
-                    },
+                    }
                     '!' => {
                         if self.peek_char() == Some('=') {
                             self.chars.next();
@@ -230,7 +230,7 @@ impl<'a> Lexer<'a> {
                         } else {
                             Token::Not
                         }
-                    },
+                    }
                     '<' => {
                         if self.peek_char() == Some('=') {
                             self.chars.next();
@@ -239,7 +239,7 @@ impl<'a> Lexer<'a> {
                         } else {
                             Token::Less
                         }
-                    },
+                    }
                     '>' => {
                         if self.peek_char() == Some('=') {
                             self.chars.next();
@@ -248,7 +248,7 @@ impl<'a> Lexer<'a> {
                         } else {
                             Token::Greater
                         }
-                    },
+                    }
                     '&' => {
                         if self.peek_char() == Some('&') {
                             self.chars.next();
@@ -261,7 +261,7 @@ impl<'a> Lexer<'a> {
                                 column: start_column,
                             });
                         }
-                    },
+                    }
                     '|' => {
                         if self.peek_char() == Some('|') {
                             self.chars.next();
@@ -274,13 +274,13 @@ impl<'a> Lexer<'a> {
                                 column: start_column,
                             });
                         }
-                    },
-                    
+                    }
+
                     // String literals
                     '"' => {
                         let mut string = String::new();
                         let mut found_closing_quote = false;
-                        
+
                         while let Some(c) = self.chars.next() {
                             if c == '"' {
                                 found_closing_quote = true;
@@ -293,27 +293,29 @@ impl<'a> Lexer<'a> {
                                     Some('\\') => string.push('\\'),
                                     Some('"') => string.push('"'),
                                     Some(c) => string.push(c),
-                                    None => return Err(LexicalError::UnterminatedString {
-                                        line: start_line,
-                                        column: start_column,
-                                    }),
+                                    None => {
+                                        return Err(LexicalError::UnterminatedString {
+                                            line: start_line,
+                                            column: start_column,
+                                        })
+                                    }
                                 }
                             } else {
                                 string.push(c);
                             }
                         }
-                        
+
                         if !found_closing_quote {
                             return Err(LexicalError::UnterminatedString {
                                 line: start_line,
                                 column: start_column,
                             });
                         }
-                        
+
                         self.column += string.len() + 2; // +2 for the quotes
                         Token::String(string)
-                    },
-                    
+                    }
+
                     // Numbers
                     '0'..='9' => {
                         let mut num = c.to_string();
@@ -322,20 +324,22 @@ impl<'a> Lexer<'a> {
                         }
                         match num.parse() {
                             Ok(n) => Token::Int(n),
-                            Err(_) => return Err(LexicalError::InvalidInteger {
-                                line: start_line,
-                                column: start_column,
-                            }),
+                            Err(_) => {
+                                return Err(LexicalError::InvalidInteger {
+                                    line: start_line,
+                                    column: start_column,
+                                })
+                            }
                         }
-                    },
-                    
+                    }
+
                     // Identifiers and keywords
                     'a'..='z' | 'A'..='Z' | '_' => {
                         let mut ident = c.to_string();
                         while let Some('a'..='z' | 'A'..='Z' | '_' | '0'..='9') = self.peek_char() {
                             ident.push(self.chars.next().unwrap());
                         }
-                        
+
                         match ident.as_str() {
                             "fn" => Token::Fn,
                             "let" => Token::Let,
@@ -351,8 +355,8 @@ impl<'a> Lexer<'a> {
                             "false" => Token::False,
                             _ => Token::Ident(ident),
                         }
-                    },
-                    
+                    }
+
                     _ => {
                         return Err(LexicalError::InvalidCharacter {
                             ch: c,
@@ -361,15 +365,15 @@ impl<'a> Lexer<'a> {
                         });
                     }
                 };
-                
+
                 self.column += 1;
-                
+
                 Ok(Some(TokenWithPos {
                     token,
                     line: start_line,
                     column: start_column,
                 }))
-            },
+            }
             None => Ok(None),
         }
     }
@@ -384,12 +388,12 @@ impl<'a> Lexer<'a> {
                 ' ' | '\t' => {
                     self.chars.next();
                     self.column += 1;
-                },
+                }
                 '\n' => {
                     self.chars.next();
                     self.line += 1;
                     self.column = 1;
-                },
+                }
                 '\r' => {
                     self.chars.next();
                     if self.peek_char() == Some('\n') {
@@ -397,24 +401,24 @@ impl<'a> Lexer<'a> {
                         self.line += 1;
                         self.column = 1;
                     }
-                },
+                }
                 _ => break,
             }
         }
     }
-    
+
     fn skip_comments(&mut self) {
         while let Some(c) = self.peek_char() {
             if c == '/' {
                 let mut iter = self.chars.clone();
                 let next_char = iter.nth(1);
-                
+
                 if next_char == Some('/') {
                     // Skip line comment
                     self.chars.next(); // '/'
                     self.chars.next(); // '/'
                     self.column += 2;
-                    
+
                     while let Some(c) = self.chars.next() {
                         if c == '\n' {
                             self.line += 1;
@@ -428,20 +432,20 @@ impl<'a> Lexer<'a> {
                     self.chars.next(); // '/'
                     self.chars.next(); // '*'
                     self.column += 2;
-                    
+
                     while let Some(c) = self.chars.next() {
                         match c {
                             '\n' => {
                                 self.line += 1;
                                 self.column = 1;
-                            },
+                            }
                             '*' => {
                                 if self.peek_char() == Some('/') {
                                     self.chars.next(); // '/'
                                     self.column += 1;
                                     break;
                                 }
-                            },
+                            }
                             _ => {
                                 self.column += 1;
                             }
@@ -466,7 +470,7 @@ mod tests {
         let input = "+ - * / % = == != < > <= >= && || !";
         let mut lexer = Lexer::new(input);
         let tokens = lexer.tokenize().unwrap();
-        
+
         let expected = vec![
             Token::Plus,
             Token::Minus,
@@ -485,7 +489,7 @@ mod tests {
             Token::Not,
             Token::EOF,
         ];
-        
+
         for (i, (actual, expected)) in tokens.iter().zip(expected.iter()).enumerate() {
             assert_eq!(actual.token, *expected, "Mismatch at token {}", i);
         }
@@ -496,7 +500,7 @@ mod tests {
         let input = "fn let mut if else while for in return true false my_var";
         let mut lexer = Lexer::new(input);
         let tokens = lexer.tokenize().unwrap();
-        
+
         let expected = vec![
             Token::Fn,
             Token::Let,
@@ -512,7 +516,7 @@ mod tests {
             Token::Ident("my_var".to_string()),
             Token::EOF,
         ];
-        
+
         for (i, (actual, expected)) in tokens.iter().zip(expected.iter()).enumerate() {
             assert_eq!(actual.token, *expected, "Mismatch at token {}", i);
         }
@@ -523,7 +527,7 @@ mod tests {
         let input = "42 true false \"hello world\"";
         let mut lexer = Lexer::new(input);
         let tokens = lexer.tokenize().unwrap();
-        
+
         let expected = vec![
             Token::Int(42),
             Token::True,
@@ -531,7 +535,7 @@ mod tests {
             Token::String("hello world".to_string()),
             Token::EOF,
         ];
-        
+
         for (i, (actual, expected)) in tokens.iter().zip(expected.iter()).enumerate() {
             assert_eq!(actual.token, *expected, "Mismatch at token {}", i);
         }
@@ -542,7 +546,7 @@ mod tests {
         let input = "fn test() -> int";
         let mut lexer = Lexer::new(input);
         let tokens = lexer.tokenize().unwrap();
-        
+
         let expected = vec![
             Token::Fn,
             Token::Ident("test".to_string()),
@@ -552,7 +556,7 @@ mod tests {
             Token::Ident("int".to_string()),
             Token::EOF,
         ];
-        
+
         for (i, (actual, expected)) in tokens.iter().zip(expected.iter()).enumerate() {
             assert_eq!(actual.token, *expected, "Mismatch at token {}", i);
         }
@@ -563,7 +567,7 @@ mod tests {
         let input = "\"hello\\nworld\\t\"";
         let mut lexer = Lexer::new(input);
         let tokens = lexer.tokenize().unwrap();
-        
+
         assert_eq!(tokens[0].token, Token::String("hello\nworld\t".to_string()));
     }
 
@@ -572,7 +576,10 @@ mod tests {
         let input = "\"hello world";
         let mut lexer = Lexer::new(input);
         let result = lexer.tokenize();
-        
-        assert!(matches!(result, Err(LexicalError::UnterminatedString { .. })));
+
+        assert!(matches!(
+            result,
+            Err(LexicalError::UnterminatedString { .. })
+        ));
     }
 }

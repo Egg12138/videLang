@@ -1,27 +1,22 @@
 use crate::ast::*;
-use crate::lexer::{Token, TokenWithPos, LexicalError};
+use crate::lexer::{LexicalError, Token, TokenWithPos};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ParseError {
     #[error("Unexpected token {found} at line {}, column {}", pos.0, pos.1)]
-    UnexpectedToken {
-        found: String,
-        pos: (usize, usize),
-    },
-    
+    UnexpectedToken { found: String, pos: (usize, usize) },
+
     #[error("Expected {expected}, found {found} at line {}, column {}", pos.0, pos.1)]
     Expected {
         expected: String,
         found: String,
         pos: (usize, usize),
     },
-    
+
     #[error("Unexpected end of input, expected {expected}")]
-    UnexpectedEOF {
-        expected: String,
-    },
-    
+    UnexpectedEOF { expected: String },
+
     #[error("Lexical error: {0}")]
     LexicalError(#[from] LexicalError),
 }
@@ -43,7 +38,7 @@ impl Parser {
             if self.check(&Token::EOF) {
                 break;
             }
-            
+
             let function = self.parse_function()?;
             functions.push(function);
         }
@@ -53,7 +48,7 @@ impl Parser {
 
     fn parse_function(&mut self) -> Result<Function, ParseError> {
         self.consume(Token::Fn, "Expected 'fn' keyword")?;
-        
+
         let name = match self.consume_identifier()? {
             Token::Ident(name) => name,
             _ => return Err(self.error("Expected function name")),
@@ -71,7 +66,7 @@ impl Parser {
 
                 self.consume(Token::Colon, "Expected ':' after parameter name")?;
                 let param_type = self.parse_type()?;
-                
+
                 params.push((param_name, param_type));
 
                 if !self.match_token(&Token::Comma) {
@@ -103,7 +98,7 @@ impl Parser {
     fn parse_statement(&mut self) -> Result<Stmt, ParseError> {
         if self.match_token(&Token::Let) {
             let is_mut = self.match_token(&Token::Mut);
-            
+
             let name = match self.consume_identifier()? {
                 Token::Ident(name) => name,
                 _ => return Err(self.error("Expected variable name")),
@@ -118,7 +113,7 @@ impl Parser {
             self.consume(Token::Assign, "Expected '=' after variable name")?;
             let value = self.parse_expression()?;
             self.consume(Token::Semicolon, "Expected ';' after expression")?;
-            
+
             if is_mut {
                 Ok(Stmt::let_mut(&name, type_, value))
             } else {
@@ -219,12 +214,9 @@ impl Parser {
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_term()?;
 
-        while let Some(op) = self.match_tokens(&[
-            Token::Less,
-            Token::Greater,
-            Token::LessEq,
-            Token::GreaterEq,
-        ]) {
+        while let Some(op) =
+            self.match_tokens(&[Token::Less, Token::Greater, Token::LessEq, Token::GreaterEq])
+        {
             let right = self.parse_term()?;
             let binary_op = match op {
                 Token::Less => BinaryOp::Less,
@@ -296,7 +288,7 @@ impl Parser {
         if self.match_token(&Token::Unit) {
             return Ok(Expr::Unit);
         }
-        
+
         // Handle () as unit literal
         if self.match_token(&Token::LParen) {
             if self.match_token(&Token::RParen) {
@@ -318,7 +310,7 @@ impl Parser {
 
         if self.match_token(&Token::If) {
             let cond = self.parse_expression()?;
-            
+
             // Parse then branch (expecting a block expression)
             self.consume(Token::LBrace, "Expected '{' after if condition")?;
             let mut then_stmts = Vec::new();
@@ -330,7 +322,7 @@ impl Parser {
             }
             self.consume(Token::RBrace, "Expected '}' after then block")?;
             let then_branch = Expr::Block { stmts: then_stmts };
-            
+
             // Parse else branch if present
             let else_branch = if self.match_token(&Token::Else) {
                 self.consume(Token::LBrace, "Expected '{' after else")?;
@@ -346,13 +338,13 @@ impl Parser {
             } else {
                 None
             };
-            
+
             return Ok(Expr::if_expr(cond, then_branch, else_branch));
         }
 
         if self.match_token(&Token::While) {
             let cond = self.parse_expression()?;
-            
+
             // Parse while loop body (expecting a block)
             self.consume(Token::LBrace, "Expected '{' after while condition")?;
             let mut body_stmts = Vec::new();
@@ -364,7 +356,7 @@ impl Parser {
             }
             self.consume(Token::RBrace, "Expected '}' after while body")?;
             let body = Expr::Block { stmts: body_stmts };
-            
+
             return Ok(Expr::While {
                 cond: Box::new(cond),
                 body: Box::new(body),
@@ -378,7 +370,7 @@ impl Parser {
             };
             self.consume(Token::In, "Expected 'in' after for variable")?;
             let range = self.parse_expression()?;
-            
+
             // Parse for loop body (expecting a block)
             self.consume(Token::LBrace, "Expected '{' after for range")?;
             let mut body_stmts = Vec::new();
@@ -390,7 +382,7 @@ impl Parser {
             }
             self.consume(Token::RBrace, "Expected '}' after for body")?;
             let body = Expr::Block { stmts: body_stmts };
-            
+
             return Ok(Expr::For {
                 var: var_name,
                 range: Box::new(range),
@@ -420,7 +412,7 @@ impl Parser {
             if self.match_token(&Token::RParen) {
                 return Ok(Expr::Unit);
             }
-            
+
             let expr = self.parse_expression()?;
             self.consume(Token::RParen, "Expected ')' after expression")?;
             return Ok(expr);
@@ -544,7 +536,7 @@ impl Parser {
             None
         }
     }
-    
+
     fn backtrack(&mut self) {
         self.pos = self.pos.saturating_sub(1);
     }

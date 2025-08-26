@@ -1,8 +1,8 @@
-mod lexer;
 mod ast;
+mod c_code_gen;
+mod lexer;
 mod parser;
 mod type_checker;
-mod c_code_gen;
 
 use clap::Parser as ClapParser;
 use colored::*;
@@ -14,16 +14,16 @@ use std::fs;
 struct Args {
     #[arg(help = "Source file to compile")]
     file: Option<String>,
-    
+
     #[arg(short, long, help = "Print tokens")]
     tokens: bool,
-    
+
     #[arg(short, long, help = "Print AST")]
     ast: bool,
-    
+
     #[arg(short = 'c', long, help = "Generate C code")]
     c_code: bool,
-    
+
     #[arg(long, help = "Start REPL")]
     repl: bool,
 }
@@ -37,7 +37,10 @@ fn main() {
     }
 
     let Some(file) = args.file else {
-        eprintln!("{} No input file specified. Use --repl for REPL mode.", "Error:".red());
+        eprintln!(
+            "{} No input file specified. Use --repl for REPL mode.",
+            "Error:".red()
+        );
         std::process::exit(1);
     };
 
@@ -131,11 +134,11 @@ fn start_repl() {
         match readline {
             Ok(line) => {
                 rl.add_history_entry(line.as_str());
-                
+
                 if line.trim() == "exit" {
                     break;
                 }
-                
+
                 if line.trim() == "help" {
                     println!("Commands:");
                     println!("  exit - Exit the REPL");

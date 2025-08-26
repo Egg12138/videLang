@@ -7,10 +7,10 @@ use crate::ast::*;
 pub enum CodeGenError {
     #[error("IO error: {0}")]
     Io(String),
-    
+
     #[error("Unsupported feature: {0}")]
     Unsupported(String),
-    
+
     #[error("Format error: {0}")]
     Format(String),
 }
@@ -33,74 +33,85 @@ impl CCodeGen {
             indent: 0,
         }
     }
-    
+
     pub fn compile_program(&mut self, program: &Program) -> Result<String, CodeGenError> {
         self.writeln("#include <stdio.h>")?;
         self.writeln("#include <stdbool.h>")?;
         self.writeln("#include <string.h>")?;
         self.writeln("")?;
-        
+
         // Forward declarations
         for function in &program.functions {
             self.write_function_decl(function)?;
         }
-        
+
         // Function implementations
         for function in &program.functions {
             self.compile_function(function)?;
         }
-        
+
         Ok(std::mem::take(&mut self.output))
     }
-    
+
     fn write_function_decl(&mut self, function: &Function) -> Result<(), CodeGenError> {
-        write!(self.output, "{} {}(", self.type_to_c(&function.return_type), function.name)?;
-        
+        write!(
+            self.output,
+            "{} {}(",
+            self.type_to_c(&function.return_type),
+            function.name
+        )?;
+
         for (i, (name, type_)) in function.params.iter().enumerate() {
             if i > 0 {
                 write!(self.output, ", ")?;
             }
             write!(self.output, "{} {}", self.type_to_c(type_), name)?;
         }
-        
+
         self.writeln(");")?;
         Ok(())
     }
-    
+
     fn compile_function(&mut self, function: &Function) -> Result<(), CodeGenError> {
-        write!(self.output, "{} {}(", self.type_to_c(&function.return_type), function.name)?;
-        
+        write!(
+            self.output,
+            "{} {}(",
+            self.type_to_c(&function.return_type),
+            function.name
+        )?;
+
         for (i, (name, type_)) in function.params.iter().enumerate() {
             if i > 0 {
                 write!(self.output, ", ")?;
             }
             write!(self.output, "{} {}", self.type_to_c(type_), name)?;
         }
-        
+
         self.writeln(") {")?;
         self.indent += 1;
-        
+
         // Function body
         for stmt in &function.body {
             self.compile_statement(stmt)?;
         }
-        
+
         // Add implicit return for unit functions
         if function.return_type == Type::Unit && function.body.is_empty() {
             self.writeln("return;")?;
         }
-        
+
         self.indent -= 1;
         self.writeln("}")?;
         self.writeln("")?;
-        
+
         Ok(())
     }
-    
+
     fn compile_statement(&mut self, stmt: &Stmt) -> Result<(), CodeGenError> {
         match stmt {
             Stmt::Let { name, type_, value } => {
-                let type_str = type_.as_ref()
+                let type_str = type_
+                    .as_ref()
                     .map(|t| self.type_to_c(t))
                     .unwrap_or_else(|| {
                         // Infer type from value
@@ -115,9 +126,10 @@ impl CCodeGen {
                 self.compile_expression(value)?;
                 self.writeln(";")?;
             }
-            
+
             Stmt::LetMut { name, type_, value } => {
-                let type_str = type_.as_ref()
+                let type_str = type_
+                    .as_ref()
                     .map(|t| self.type_to_c(t))
                     .unwrap_or_else(|| {
                         // Infer type from value
@@ -132,51 +144,52 @@ impl CCodeGen {
                 self.compile_expression(value)?;
                 self.writeln(";")?;
             }
-            
+
             Stmt::Assign { name, value } => {
                 write!(self.output, "{}{} = ", self.indent_str(), name)?;
                 self.compile_expression(value)?;
                 self.writeln(";")?;
             }
-            
+
             Stmt::Expr(expr) => {
                 write!(self.output, "{}", self.indent_str())?;
                 self.compile_expression(expr)?;
                 self.writeln(";")?;
             }
-            
+
             Stmt::Return(value) => {
                 write!(self.output, "{}return ", self.indent_str())?;
                 self.compile_expression(value)?;
                 self.writeln(";")?;
             }
         }
-        
+
         Ok(())
     }
-    
+
     fn compile_expression(&mut self, expr: &Expr) -> Result<(), CodeGenError> {
         match expr {
             Expr::Int(n) => write!(self.output, "{}", n)?,
             Expr::Bool(b) => write!(self.output, "{}", b)?,
             Expr::String(s) => {
                 // Escape string literals
-                let escaped = s.replace("\\", "\\\\")
+                let escaped = s
+                    .replace("\\", "\\\\")
                     .replace("\"", "\\\"")
                     .replace("\n", "\\n");
                 write!(self.output, "\"{}\"", escaped)?;
             }
             Expr::Unit => write!(self.output, "0")?,
             Expr::Ident(name) => write!(self.output, "{}", name)?,
-            
+
             Expr::BinaryOp { left, op, right } => {
                 self.write_binary_op(left, op, right)?;
             }
-            
+
             Expr::UnaryOp { op, expr } => {
                 self.write_unary_op(op, expr)?;
             }
-            
+
             Expr::Call { func, args } => {
                 match func.as_ref() {
                     Expr::Ident(name) => match name.as_str() {
@@ -237,7 +250,9 @@ impl CCodeGen {
                                     }
                                 }
                             } else {
-                                return Err(CodeGenError::Unsupported("print expects exactly one argument".to_string()));
+                                return Err(CodeGenError::Unsupported(
+                                    "print expects exactly one argument".to_string(),
+                                ));
                             }
                             write!(self.output, ")")?;
                         }
@@ -258,7 +273,10 @@ impl CCodeGen {
                                         self.compile_expression(&args[0])?;
                                         write!(self.output, " ? \"true\" : \"false\"")?;
                                     }
-                                    Expr::Call { func, args: call_args } => {
+                                    Expr::Call {
+                                        func,
+                                        args: call_args,
+                                    } => {
                                         if let Expr::Ident(name) = func.as_ref() {
                                             if name == "input" {
                                                 write!(self.output, "\"%s\\n\", (char*)(")?;
@@ -294,7 +312,9 @@ impl CCodeGen {
                                     }
                                 }
                             } else {
-                                return Err(CodeGenError::Unsupported("println expects exactly one argument".to_string()));
+                                return Err(CodeGenError::Unsupported(
+                                    "println expects exactly one argument".to_string(),
+                                ));
                             }
                             write!(self.output, ")")?;
                         }
@@ -322,16 +342,24 @@ impl CCodeGen {
                             }
                             write!(self.output, ")")?;
                         }
+                    },
+                    _ => {
+                        return Err(CodeGenError::Unsupported(
+                            "function calls through expressions".to_string(),
+                        ))
                     }
-                    _ => return Err(CodeGenError::Unsupported("function calls through expressions".to_string())),
                 }
             }
-            
-            Expr::If { cond, then_branch, else_branch } => {
+
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
                 write!(self.output, "(")?;
                 self.compile_expression(cond)?;
                 write!(self.output, ") ? ")?;
-                
+
                 // Handle block expressions specially
                 match then_branch.as_ref() {
                     Expr::Block { stmts } => {
@@ -343,9 +371,9 @@ impl CCodeGen {
                     }
                     _ => self.compile_expression(then_branch)?,
                 }
-                
+
                 write!(self.output, " : ")?;
-                
+
                 if let Some(e) = else_branch {
                     match e.as_ref() {
                         Expr::Block { stmts } => {
@@ -361,7 +389,7 @@ impl CCodeGen {
                     write!(self.output, "0")?;
                 }
             }
-            
+
             Expr::While { cond, body } => {
                 self.writeln("while (1) {")?;
                 self.indent += 1;
@@ -374,7 +402,7 @@ impl CCodeGen {
                 self.indent -= 1;
                 self.writeln("}")?;
             }
-            
+
             Expr::For { var, range, body } => {
                 write!(self.output, "for (int {} = 0; {} < ", var, var)?;
                 self.compile_expression(range)?;
@@ -387,7 +415,7 @@ impl CCodeGen {
                 self.indent -= 1;
                 self.writeln("}")?;
             }
-            
+
             Expr::Block { stmts } => {
                 self.writeln("({")?;
                 self.indent += 1;
@@ -403,7 +431,7 @@ impl CCodeGen {
                 self.indent -= 1;
                 write!(self.output, "{})", self.indent_str())?;
             }
-            
+
             Expr::Return { value } => {
                 write!(self.output, "return ")?;
                 if let Some(v) = value {
@@ -412,7 +440,7 @@ impl CCodeGen {
                     write!(self.output, "0")?;
                 }
             }
-            
+
             Expr::Cast { expr, type_ } => {
                 match type_ {
                     Type::String => {
@@ -428,11 +456,16 @@ impl CCodeGen {
                 }
             }
         }
-        
+
         Ok(())
     }
-    
-    fn write_binary_op(&mut self, left: &Expr, op: &BinaryOp, right: &Expr) -> Result<(), CodeGenError> {
+
+    fn write_binary_op(
+        &mut self,
+        left: &Expr,
+        op: &BinaryOp,
+        right: &Expr,
+    ) -> Result<(), CodeGenError> {
         write!(self.output, "(")?;
         self.compile_expression(left)?;
         write!(self.output, " {} ", self.op_to_c(op))?;
@@ -440,7 +473,7 @@ impl CCodeGen {
         write!(self.output, ")")?;
         Ok(())
     }
-    
+
     fn write_unary_op(&mut self, op: &UnaryOp, expr: &Expr) -> Result<(), CodeGenError> {
         write!(self.output, "(")?;
         match op {
@@ -451,7 +484,7 @@ impl CCodeGen {
         write!(self.output, ")")?;
         Ok(())
     }
-    
+
     fn type_to_c(&self, type_: &Type) -> String {
         match type_ {
             Type::Int => "long".to_string(),
@@ -461,7 +494,7 @@ impl CCodeGen {
             Type::Function(_, _) => "void*".to_string(), // Function pointers
         }
     }
-    
+
     fn op_to_c(&self, op: &BinaryOp) -> &'static str {
         match op {
             BinaryOp::Add => "+",
@@ -480,18 +513,16 @@ impl CCodeGen {
             BinaryOp::Range => "...", // Not directly supported in C
         }
     }
-    
+
     fn indent_str(&self) -> String {
         "    ".repeat(self.indent)
     }
-    
+
     fn write(&mut self, s: &str) -> Result<(), CodeGenError> {
-        write!(self.output, "{}", s)
-            .map_err(|e| CodeGenError::Io(e.to_string()))
+        write!(self.output, "{}", s).map_err(|e| CodeGenError::Io(e.to_string()))
     }
-    
+
     fn writeln(&mut self, s: &str) -> Result<(), CodeGenError> {
-        writeln!(self.output, "{}", s)
-            .map_err(|e| CodeGenError::Io(e.to_string()))
+        writeln!(self.output, "{}", s).map_err(|e| CodeGenError::Io(e.to_string()))
     }
 }

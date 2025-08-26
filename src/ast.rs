@@ -7,7 +7,7 @@ pub enum Expr {
     String(String),
     Unit,
     Ident(String),
-    
+
     BinaryOp {
         left: Box<Expr>,
         op: BinaryOp,
@@ -17,37 +17,37 @@ pub enum Expr {
         op: UnaryOp,
         expr: Box<Expr>,
     },
-    
+
     Call {
         func: Box<Expr>,
         args: Vec<Expr>,
     },
-    
+
     If {
         cond: Box<Expr>,
         then_branch: Box<Expr>,
         else_branch: Option<Box<Expr>>,
     },
-    
+
     While {
         cond: Box<Expr>,
         body: Box<Expr>,
     },
-    
+
     For {
         var: String,
         range: Box<Expr>,
         body: Box<Expr>,
     },
-    
+
     Block {
         stmts: Vec<Stmt>,
     },
-    
+
     Return {
         value: Option<Box<Expr>>,
     },
-    
+
     Cast {
         expr: Box<Expr>,
         type_: Type,
@@ -205,7 +205,7 @@ impl Expr {
     pub fn block(stmts: Vec<Stmt>) -> Self {
         Expr::Block { stmts }
     }
-    
+
     pub fn cast(expr: Expr, type_: Type) -> Self {
         Expr::Cast {
             expr: Box::new(expr),
@@ -240,7 +240,12 @@ impl Stmt {
 }
 
 impl Function {
-    pub fn new(name: &str, params: Vec<(String, Type)>, return_type: Type, body: Vec<Stmt>) -> Self {
+    pub fn new(
+        name: &str,
+        params: Vec<(String, Type)>,
+        return_type: Type,
+        body: Vec<Stmt>,
+    ) -> Self {
         Function {
             name: name.to_string(),
             params,
